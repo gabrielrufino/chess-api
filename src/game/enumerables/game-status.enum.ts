@@ -4,4 +4,5 @@ export enum GameStatusEnum {
   CHECKMATE = 'CHECKMATE',
   DRAW = 'DRAW',
   TIMEOUT = 'TIMEOUT',
+  RESIGNED = 'RESIGNED',
 }
