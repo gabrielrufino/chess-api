@@ -182,15 +182,16 @@
         </div>
 
         <div class="side-card game-actions">
-          <button class="btn btn-secondary" id="leave-btn" type="button">Leave game</button>
-          <div class="confirm-row" id="leave-confirm" hidden>
-            <p class="field-hint">Leaving doesn't end the match. Your opponent keeps playing until the clock
-              runs out.</p>
+          <button class="btn btn-primary" id="leave-btn" type="button" hidden>Leave game</button>
+          <button class="btn btn-danger" id="resign-btn" type="button" hidden>Resign</button>
+          <div class="confirm-row" id="resign-confirm" hidden>
+            <p class="field-hint">Resigning ends the match. The win and rating go to your opponent.</p>
             <div class="btn-row">
-              <button class="btn btn-danger btn-compact" id="leave-yes-btn" type="button">Leave anyway</button>
-              <button class="btn btn-secondary btn-compact" id="leave-no-btn" type="button">Stay</button>
+              <button class="btn btn-danger btn-compact" id="resign-yes-btn" type="button">Confirm resign</button>
+              <button class="btn btn-secondary btn-compact" id="resign-no-btn" type="button">Keep playing</button>
             </div>
           </div>
+          <p class="inline-error" id="resign-error" role="alert" hidden></p>
           <button class="btn btn-primary" id="play-again-btn" type="button" hidden>Play again</button>
           <button class="btn btn-secondary" id="copy-pgn-btn" type="button" hidden>Copy PGN</button>
         </div>

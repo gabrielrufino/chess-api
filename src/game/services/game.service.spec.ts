@@ -2077,6 +2077,131 @@ describe(GameService.name, () => {
     });
   });
 
+  describe(GameService.prototype.resign.name, () => {
+    const mockAuthUser = { sub: 'user1' } as AuthUser;
+
+    const mockResignableGame = (overrides: Record<string, unknown> = {}) => {
+      const gameMock = {
+        status: GameStatusEnum.IN_PROGRESS,
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        fen: new Chess().fen(),
+        pgn: '[Result "*"]\n\n1. e4 *',
+        save: jest.fn(),
+        ...overrides,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      return gameMock;
+    };
+
+    it('should throw NotFoundException if game not found', async () => {
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest
+          .fn()
+          .mockReturnValue({ populate: jest.fn().mockResolvedValue(null) }),
+      } as any);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw "Game is not in progress" if status is not IN_PROGRESS', async () => {
+      mockResignableGame({ status: GameStatusEnum.CHECKMATE });
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'Game is not in progress',
+      );
+    });
+
+    it('should throw "Game is not full yet" if black player is missing', async () => {
+      mockResignableGame({ blackPlayerId: undefined });
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'Game is not full yet',
+      );
+    });
+
+    it('should throw NotFoundException if player not found', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue(null);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw "You are not a player in this game" for outsiders', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player3' },
+      } as any);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'You are not a player in this game',
+      );
+    });
+
+    it('should set status RESIGNED and award the win to the opponent (white resigns)', async () => {
+      const gameMock = mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      const result = await service.resign('1', mockAuthUser);
+      expect(result.status).toBe(GameStatusEnum.RESIGNED);
+      expect(result.winnerId.toString()).toBe('player2');
+      expect(gameMock.save).toHaveBeenCalled();
+    });
+
+    it('should award the win to white when black resigns', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player2' },
+      } as any);
+
+      const result = await service.resign('1', { sub: 'user2' } as AuthUser);
+      expect(result.winnerId.toString()).toBe('player1');
+    });
+
+    it('should stamp the PGN result header and movetext', async () => {
+      const gameMock = mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await service.resign('1', mockAuthUser);
+      expect(gameMock.pgn).toContain('[Result "0-1"]');
+      expect(gameMock.pgn.trimEnd().endsWith('0-1')).toBe(true);
+      expect(gameMock.pgn).not.toContain('*');
+    });
+
+    it('should generate a PGN with the result when resigning before any move', async () => {
+      const gameMock = mockResignableGame({ pgn: '' });
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await service.resign('1', mockAuthUser);
+      expect(gameMock.pgn).toContain('[Result "0-1"]');
+      expect(gameMock.pgn.trimEnd().endsWith('0-1')).toBe(true);
+    });
+
+    it('should broadcast the resigned update', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+      const emitSpy = jest.spyOn(service['gameGateway'], 'emitGameUpdated');
+
+      await service.resign('1', mockAuthUser);
+
+      const [, gameDto] = emitSpy.mock.calls[0];
+      // broadcastGameUpdate swallows toJSON-less mocks; the emit still happens
+      expect(emitSpy).toHaveBeenCalledTimes(1);
+      expect(gameDto).toBeDefined();
+    });
+  });
+
   describe('loadChessGame — PGN and FEN branches', () => {
     // --- Mutant killer: ID 330 ---
     it('should load game state from PGN when pgn is set', async () => {

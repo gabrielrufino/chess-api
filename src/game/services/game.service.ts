@@ -442,6 +442,53 @@ export class GameService {
     throw new BadRequestException('Time is not up yet');
   }
 
+  public async resign(id: string, authUser: AuthUser) {
+    const game = await this.gameModel
+      .findById(id)
+      .populate('whitePlayer')
+      .populate('blackPlayer');
+    if (!game) {
+      throw new NotFoundException('Game not found');
+    }
+
+    if (game.status !== GameStatusEnum.IN_PROGRESS) {
+      throw new BadRequestException('Game is not in progress');
+    }
+
+    if (!game.whitePlayerId || !game.blackPlayerId) {
+      throw new BadRequestException('Game is not full yet');
+    }
+
+    const player = await this.playerModel.findOne({
+      userId: authUser.sub,
+      deletedAt: null,
+    });
+    if (!player) {
+      throw new NotFoundException('Player not found');
+    }
+
+    const playerIdStr = player._id.toString();
+    if (
+      playerIdStr !== game.whitePlayerId.toString() &&
+      playerIdStr !== game.blackPlayerId.toString()
+    ) {
+      throw new ForbiddenException('You are not a player in this game');
+    }
+
+    game.status = GameStatusEnum.RESIGNED;
+    game.winnerId =
+      playerIdStr === game.whitePlayerId.toString()
+        ? game.blackPlayerId
+        : game.whitePlayerId;
+    game.lastMoveAt = new Date();
+
+    await this.processGameEnd(game);
+    await game.save();
+    this.broadcastGameUpdate(game);
+
+    return game;
+  }
+
   /**
    * Computes the remaining time (in ms) for the current player after
    * subtracting the elapsed time since the last move.
@@ -458,7 +505,41 @@ export class GameService {
     return currentTimeMs - elapsedMs;
   }
 
+  /**
+   * Writes the final outcome into the stored PGN (result header and the
+   * trailing `*` of the movetext). Called on every terminal path.
+   */
+  private stampPgnResult(game: GameDocument): void {
+    let result = '1/2-1/2';
+    if (game.winnerId) {
+      result =
+        game.winnerId.toString() === game.whitePlayerId?.toString()
+          ? '1-0'
+          : '0-1';
+    }
+
+    if (!game.pgn) {
+      // Game ended before the first move (e.g. immediate resign): generate
+      // a minimal PGN so the record still carries the result. Skip silently
+      // if the position cannot be reconstructed — stamping is best-effort.
+      try {
+        const chess = this.loadChessGame(game);
+        chess.header('Result', result);
+        game.pgn = chess.pgn();
+      } catch {
+        return;
+      }
+      return;
+    }
+
+    game.pgn = game.pgn
+      .replace(/\[Result "[^"]*"\]/, `[Result "${result}"]`)
+      .replace(/\s\*\s*$/, ` ${result}`);
+  }
+
   private async processGameEnd(game: GameDocument): Promise<void> {
+    this.stampPgnResult(game);
+
     if (!game.whitePlayer || !game.blackPlayer) {
       this.logger.warn(
         `Cannot process rating for game ${String(game._id)} without populated players`,

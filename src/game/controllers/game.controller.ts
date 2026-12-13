@@ -8,6 +8,7 @@ import {
   Request,
   NotFoundException,
   Query,
+  HttpCode,
   UseInterceptors,
   Sse,
   MessageEvent,
@@ -151,6 +152,21 @@ export class GameController {
   ): Promise<GameDto> {
     const user = request.user;
     const game = await this.gameService.claimTimeout(id, user);
+    return plainToInstance(GameDto, game.toJSON());
+  }
+
+  @ApiOkResponse({
+    description: 'Resign the game. The opponent wins.',
+    type: GameDto,
+  })
+  @HttpCode(200)
+  @Post(':id/resign')
+  public async resign(
+    @Request() request: AuthRequest,
+    @Param('id', ParseMongoIdPipe) id: string,
+  ): Promise<GameDto> {
+    const user = request.user;
+    const game = await this.gameService.resign(id, user);
     return plainToInstance(GameDto, game.toJSON());
   }
 

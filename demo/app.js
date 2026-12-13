@@ -206,6 +206,8 @@ async function fetchGameState() {
 }
 
 // ── Session persistence ───────────────────────────────────────────────────────
+// The tab's identity (guest token + player) outlives a finished game so
+// "Play again" can reuse it; gameId is dropped when leaving a game.
 function persistSession() {
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({
     token: state.token,
@@ -254,13 +256,13 @@ function handleGameUpdate(game, boardData) {
     $('players-chip').textContent = blackPlayerId ? '2/2 players' : '1/2 players';
     showWaitingCard(true);
     $('play-card').hidden = true;
-    showGameOverActions();
+    renderGameActions();
     return;
   }
 
   hideWaitingCard();
 
-  if (status === 'CHECKMATE' || status === 'TIMEOUT' || status === 'DRAW') {
+  if (status === 'CHECKMATE' || status === 'TIMEOUT' || status === 'DRAW' || status === 'RESIGNED') {
     endGame(game, status);
     return;
   }
@@ -268,12 +270,22 @@ function handleGameUpdate(game, boardData) {
   // IN_PROGRESS
   renderTurnStatus();
   updateTurnDots();
+  renderGameActions();
   $('play-card').hidden = !myTurn();
   $('move-input').value = '';
 }
 
 function renderPlayers(game) {
-  const myColor = state.playerColor;
+  const serverColor = resolveColor(game);
+  if (serverColor && serverColor !== state.playerColor) {
+    // The join response is unpopulated; the first snapshot is the truth.
+    state.playerColor = serverColor;
+    if (state.board) {
+      try { state.board.orientation(serverColor); } catch { /* board gone */ }
+    }
+    updateTurnDots();
+  }
+  const myColor = state.playerColor || 'white';
   const oppColor = myColor === 'white' ? 'black' : 'white';
   const opp = oppColor === 'white' ? game.whitePlayer : game.blackPlayer;
   const me = myColor === 'white' ? game.whitePlayer : game.blackPlayer;
@@ -281,7 +293,12 @@ function renderPlayers(game) {
   $('opp-name-label').textContent = opp?.nickname || 'Opponent';
   $('opp-rating-label').textContent = opp?.rating ? `Elo ${opp.rating}` : '';
   $('opp-color-dot').className = `color-dot ${oppColor}`;
-  $('my-name-label').textContent = state.nickname || '—';
+  if (me?.nickname) {
+    state.nickname = me.nickname; // the identity the server actually plays with
+    $('my-name-label').textContent = me.nickname;
+  } else {
+    $('my-name-label').textContent = state.nickname || '—';
+  }
   const rating = me?.rating ?? state.myRating;
   $('my-rating-label').textContent = rating ? `Elo ${rating}` : '';
   $('my-color-dot').className = `color-dot ${myColor}`;
@@ -301,9 +318,15 @@ function endGame(game, status) {
   stopSSE();
   $('conn-pill').hidden = true;
   const winner = String(game.winnerId?._id || game.winnerId || '');
-  const me = String(state.playerId || '');
+  const mySide = resolveColor(game) || state.playerColor;
+  const myPlayerId = mySide === 'white'
+    ? (game.whitePlayer?._id || game.whitePlayerId)
+    : (game.blackPlayer?._id || game.blackPlayerId);
+  const me = String(myPlayerId || state.playerId || '');
   let msg;
-  if (status === 'DRAW' || !winner) {
+  if (status === 'RESIGNED') {
+    msg = winner === me ? '🏳️ Opponent resigned — you win!' : '🏳️ You resigned.';
+  } else if (status === 'DRAW' || !winner) {
     msg = '🤝 Game ended in a draw.';
   } else if (winner === me) {
     msg = status === 'CHECKMATE' ? '🏆 Checkmate — you won!' : '🏆 You won on time.';
@@ -316,7 +339,7 @@ function endGame(game, status) {
   $('play-card').hidden = true;
   $('opp-turn-dot').classList.remove('on');
   $('my-turn-dot').classList.remove('on');
-  showGameOverActions();
+  renderGameActions();
   updateClocksVisuals();
 }
 
@@ -341,7 +364,7 @@ function resultToken() {
   const g = state.gameData;
   if (!g) return '*';
   if (g.status === 'DRAW') return '1/2-1/2';
-  if (g.status !== 'CHECKMATE' && g.status !== 'TIMEOUT') return '*';
+  if (g.status !== 'CHECKMATE' && g.status !== 'TIMEOUT' && g.status !== 'RESIGNED') return '*';
   const winner = String((g.winnerId && (g.winnerId._id || g.winnerId)) || '');
   if (!winner) return '1/2-1/2';
   const white = String((g.whitePlayer && g.whitePlayer._id) || g.whitePlayerId || '');
@@ -732,41 +755,61 @@ function formatTime(ms) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-// ── Player color resolution ───────────────────────────────────────────────────
+// ── Identity / color resolution ─────────────────────────────────────────────
+function decodeJwtSub(token) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return String(payload.sub || '');
+  } catch {
+    return '';
+  }
+}
+
+function myUserId() {
+  return String(state.guestUserId || decodeJwtSub(state.token || ''));
+}
+
+// Which side am I? Prefer the server's populated players (authoritative —
+// the server may play as another of this user's players); then fall back to
+// matching our own playerId. Returns null when undetermined.
 function resolveColor(game) {
+  const sub = myUserId();
+  if (sub) {
+    if (String(game.whitePlayer?.userId || '') === sub) return 'white';
+    if (String(game.blackPlayer?.userId || '') === sub) return 'black';
+  }
   // whitePlayerId / blackPlayerId may be ObjectId strings or populated objects
   const getId = (v) => String((v && typeof v === 'object' ? v._id || v.id : v) || '');
   const me = String(state.playerId || '');
   if (me && getId(game.whitePlayerId).includes(me)) return 'white';
   if (me && getId(game.blackPlayerId).includes(me)) return 'black';
-  console.warn('Could not resolve player color from game payload', game);
-  return 'white'; // fallback (kept in sync with board orientation)
+  return null;
 }
 
 // ── Game screen lifecycle ─────────────────────────────────────────────────────
 function showGameScreen() {
   $('setup-screen').hidden = true;
   $('game-screen').classList.add('active');
-  $('leave-btn').hidden = false;
-  $('leave-confirm').hidden = true;
-  showGameOverActions(); // re-hidden below by state handlers if game continues
+  renderGameActions();
   setConnStatus('reconnecting', 'Connecting…');
   setStatus('Connecting…', '');
   initBoard(state.playerColor);
   startSSE();
 }
 
-function showGameOverActions() {
-  const over = state.gameData && ['CHECKMATE', 'TIMEOUT', 'DRAW'].includes(state.gameData.status);
+function renderGameActions() {
+  const status = state.gameData?.status;
+  const over = ['CHECKMATE', 'TIMEOUT', 'DRAW', 'RESIGNED'].includes(status);
+  $('resign-btn').hidden = status !== 'IN_PROGRESS';
+  $('resign-confirm').hidden = true;
+  showFieldError('resign-error', '');
+  $('leave-btn').hidden = status !== 'WAITING_PLAYER';
   $('play-again-btn').hidden = !over;
   $('copy-pgn-btn').hidden = !over;
-  $('leave-btn').hidden = Boolean(over);
-  $('leave-confirm').hidden = true;
 }
 
-function resetToSetup(prefillNickname) {
+async function resetToSetup(prefillNickname) {
   stopSSE();
-  clearSession();
   if (state.board) {
     try { state.board.destroy(); } catch { /* already gone */ }
     state.board = null;
@@ -774,17 +817,24 @@ function resetToSetup(prefillNickname) {
   state.chess = null;
   state.gameData = null;
   state.gameId = null;
-  state.token = null;
-  state.playerId = null;
   state.playerColor = null;
   state.hydratedFor = null;
+  persistSession(); // keep identity, drop the game
   $('conn-pill').hidden = true;
   $('game-screen').classList.remove('active');
   $('setup-screen').hidden = false;
   if (prefillNickname) $('guest-name').value = prefillNickname;
-  $('join-btn').disabled = false;
-  $('join-btn').textContent = 'Join a game';
   showSetupError('');
+  syncIdentityField();
+  // A restored session skips the initial loadGameModes — fetch modes on
+  // demand so "Play again" doesn't strand the user on "Loading modes…".
+  const hasModes = Array.from($('duration').options).some((o) => o.value);
+  $('join-btn').disabled = !hasModes;
+  $('join-btn').textContent = 'Join a game';
+  if (!hasModes) {
+    await loadGameModes();
+    $('join-btn').disabled = false;
+  }
 }
 
 // ── Main flow — triggered by the setup form ──────────────────────────────────
@@ -810,25 +860,32 @@ async function enterGame(event) {
 
   let createdPlayerId = null;
   try {
-    // 1. Guest user (anonymous, no signup) — reuse the one from the nickname
-    // suggestion so retries and rematches don't pile up orphan guests
-    if (!state.setupGuestToken) {
-      const guest = await createGuestUser();
-      state.setupGuestToken = guest.token;
-      state.guestUserId = String(guest.id);
+    // 1. Guest session: keep the tab's existing token (reload / play again),
+    // otherwise reuse the one from the nickname suggestion, otherwise mint one
+    if (!state.token) {
+      if (state.setupGuestToken) {
+        state.token = state.setupGuestToken;
+      } else {
+        const guest = await createGuestUser();
+        state.token = guest.token;
+        state.setupGuestToken = guest.token;
+        state.guestUserId = String(guest.id);
+      }
     }
-    state.token = state.setupGuestToken;
 
-    // 2. Register player with chosen nickname — or reuse our player from a
-    // previous game (nicknames are unique, so re-joining would 409 otherwise)
+    // 2. Reuse this tab's player, find an owned one, or register
     let player = null;
-    try {
-      const list = await apiFetch(`/players?nickname=${encodeURIComponent(nickname)}`);
-      player = (list.data || []).find((p) => String(p.userId) === state.guestUserId) || null;
-    } catch { /* listing is best-effort; registration path below */ }
-    if (!player) {
-      player = await registerPlayer(nickname);
-      createdPlayerId = String(player._id);
+    if (state.playerId) {
+      player = { _id: state.playerId, rating: state.myRating, nickname: state.nickname };
+    } else {
+      try {
+        const list = await apiFetch(`/players?nickname=${encodeURIComponent(nickname)}`);
+        player = (list.data || []).find((p) => String(p.userId) === myUserId()) || null;
+      } catch { /* listing is best-effort; registration path below */ }
+      if (!player) {
+        player = await registerPlayer(nickname);
+        createdPlayerId = String(player._id);
+      }
     }
     state.playerId = String(player._id);
     state.myRating = player.rating ?? null;
@@ -837,23 +894,40 @@ async function enterGame(event) {
     // 3. Join a waiting game, or start one
     const game = await joinGame(duration);
     state.gameId = String(game._id);
-    state.playerColor = resolveColor(game);
+    state.playerColor = resolveColor(game) || 'white'; // snapshot corrects it
     persistSession();
 
     // 4. Switch UI
     showGameScreen();
 
   } catch (err) {
-    // Roll back the registered player so retries don't pile up orphans
+    // Roll back a freshly registered player so retries don't pile up orphans;
+    // the tab's existing identity (token/player) always survives a failed join.
     if (createdPlayerId) {
       apiFetch(`/players/${createdPlayerId}`, { method: 'DELETE' }).catch(() => {});
     }
-    state.token = null;
-    state.playerId = null;
     state.gameId = null;
+    persistSession();
     showSetupError(err.message);
     btn.disabled = false;
     btn.textContent = 'Join a game';
+  }
+}
+
+// The tab keeps one identity; after the first join the nickname belongs to
+// the server, so the field locks to avoid registering stray players.
+function syncIdentityField() {
+  const input = $('guest-name');
+  const hint = $('nickname-hint');
+  const refresh = $('refresh-nickname-btn');
+  if (state.playerId && state.nickname) {
+    input.value = state.nickname;
+    input.readOnly = true;
+    refresh.disabled = true;
+    hint.textContent = 'This tab keeps its identity. Open a new tab to play as someone else.';
+  } else {
+    input.readOnly = false;
+    refresh.disabled = false;
   }
 }
 
@@ -866,6 +940,7 @@ async function loadNicknameSuggestion() {
     if (!state.setupGuestToken) {
       const guest = await createGuestUser();
       state.setupGuestToken = guest.token;
+      state.guestUserId = String(guest.id);
     }
     state.token = state.setupGuestToken;
     try {
@@ -895,20 +970,24 @@ async function restoreSession() {
   try {
     saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
   } catch { saved = null; }
-  if (!saved?.token || !saved?.gameId || !saved?.playerId) return false;
+  if (!saved?.token) return false;
 
+  // Hydrate the tab identity even when there is no live game to restore
   Object.assign(state, {
     token: saved.token,
-    playerId: saved.playerId,
-    gameId: saved.gameId,
-    nickname: saved.nickname || '—',
+    setupGuestToken: saved.token,
+    playerId: saved.playerId || null,
+    nickname: saved.nickname || null,
     playerColor: saved.playerColor || null,
     myRating: saved.myRating ?? null,
   });
+  if (!saved.gameId) return false;
+
+  state.gameId = saved.gameId;
 
   try {
     const game = await apiFetch(`/games/${state.gameId}`);
-    if (game) {
+    if (game && resolveColor(game)) {
       state.playerColor = resolveColor(game);
       showGameScreen();
       return true;
@@ -983,15 +1062,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     flashLabel(btn, ok ? 'PGN copied!' : 'No PGN yet');
   });
 
-  $('leave-btn').addEventListener('click', () => {
-    $('leave-btn').hidden = true;
-    $('leave-confirm').hidden = false;
+  $('leave-btn').addEventListener('click', () => resetToSetup(state.nickname));
+
+  $('resign-btn').addEventListener('click', () => {
+    $('resign-btn').hidden = true;
+    $('resign-confirm').hidden = false;
   });
-  $('leave-no-btn').addEventListener('click', () => {
-    $('leave-confirm').hidden = true;
-    $('leave-btn').hidden = false;
+  $('resign-no-btn').addEventListener('click', () => {
+    $('resign-confirm').hidden = true;
+    $('resign-btn').hidden = false;
   });
-  $('leave-yes-btn').addEventListener('click', () => resetToSetup(state.nickname));
+  $('resign-yes-btn').addEventListener('click', async () => {
+    const btn = $('resign-yes-btn');
+    btn.disabled = true;
+    try {
+      await apiFetch(`/games/${state.gameId}/resign`, { method: 'POST' });
+      // The SSE terminal update (RESIGNED) drives the UI from here
+    } catch (err) {
+      showFieldError('resign-error', `Couldn't resign: ${err.message}`);
+      setTimeout(() => showFieldError('resign-error', ''), 4000);
+      $('resign-confirm').hidden = true;
+      $('resign-btn').hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('play-again-btn').addEventListener('click', () => resetToSetup(state.nickname));
 
   // Coming back to the tab after it was backgrounded: resync the clocks
@@ -1003,10 +1098,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   if (await restoreSession()) return;
+  syncIdentityField();
 
   // Setup screen first paint: fetch nickname + modes, report API health honestly
+  const hasIdentity = Boolean(state.playerId);
   const [nicknameOk, modesOk] = await Promise.all([
-    loadNicknameSuggestion(),
+    hasIdentity ? Promise.resolve(true) : loadNicknameSuggestion(),
     loadGameModes(),
   ]);
   $('join-btn').disabled = false;
