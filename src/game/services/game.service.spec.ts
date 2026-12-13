@@ -454,6 +454,88 @@ describe(GameService.name, () => {
     });
   });
 
+  describe('GameService.prototype.canPossiblyCheckmate', () => {
+    const mockChess = (fen: string) => {
+      const chess = new Chess();
+      chess.load(fen);
+      return chess;
+    };
+
+    // Helper: white to move, black pieces = potential winner (color 'b' passed to fn)
+    // The function receives the color of the potential WINNER (opponent of timed-out player)
+    // So we test from the perspective of the side that DIDN'T time out.
+
+    it('should return false when potential loser has only a King (K vs K)', () => {
+      // White to move, only Kings on board. If white times out, black (color 'b') cannot checkmate.
+      const chess = mockChess('8/8/8/8/8/8/K7/k7 w - - 0 1');
+      // color = 'b' means black is the potential winner
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when potential loser has K+B vs lone K (K+B vs K)', () => {
+      // White has King+Bishop, black has only King. White to move (times out).
+      // Black (color 'b') cannot checkmate lone King.
+      const chess = mockChess('8/8/8/8/8/5B2/K7/k7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when potential loser has K+N vs lone K (K+N vs K)', () => {
+      // White has King+Knight, black has only King. White to move (times out).
+      // Black (color 'b') cannot checkmate lone King.
+      const chess = mockChess('8/8/8/8/8/5N2/K7/k7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when both sides have K+B on same color squares (K+B vs K+B same color)', () => {
+      // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
+      // Black: King on b8 (dark), Bishop on d8 (dark) -> dark squares
+      // White to move (times out). Black (color 'b') cannot force checkmate.
+      // Valid FEN: white K on a1, B on c1; black K on b8, B on d8
+      const chess = mockChess('1k1b4/8/8/8/8/8/8/K1B5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return true when both sides have K+B on opposite color squares (K+B vs K+B opposite color)', () => {
+      // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
+      // Black: King on a8 (light), Bishop on c8 (light) -> light squares
+      // White to move (times out). Black (color 'b') CAN checkmate (opposite colors).
+      // Valid FEN: white K on a1, B on c1; black K on a8, B on c8
+      const chess = mockChess('k1b5/8/8/8/8/8/8/K1B5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has sufficient material (K+Q vs K)', () => {
+      // Black has King+Queen, white has only King. White to move (times out).
+      // Black (color 'b') CAN checkmate (queen vs king is winning).
+      const chess = mockChess('8/8/8/8/8/5q2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has K+R vs K (rook can checkmate)', () => {
+      const chess = mockChess('8/8/8/8/8/5r2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has K+P vs K (pawn can promote)', () => {
+      const chess = mockChess('8/8/8/8/8/5p2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should work from black perspective (white is potential winner)', () => {
+      // Black to move, black has only King, white has King+Queen
+      // If black times out, white (color 'w') can checkmate.
+      const chess = mockChess('8/8/8/8/8/5Q2/K7/k7 b - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'w')).toBe(true);
+    });
+
+    it('should return false for K+B vs K from black perspective', () => {
+      // Black to move, black has only King, white has K+B
+      // If black times out, white (color 'w') cannot checkmate (K+B vs K is draw).
+      const chess = mockChess('8/8/8/8/8/5B2/K7/k7 b - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'w')).toBe(false);
+    });
+  });
+
   describe(GameService.prototype.makeMove.name, () => {
     it('should throw NotFoundException if game not found', async () => {
       jest.spyOn(gameModel, 'findById').mockReturnValue({

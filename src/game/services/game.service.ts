@@ -231,61 +231,60 @@ export class GameService {
 
   private canPossiblyCheckmate(chess: Chess, color: 'w' | 'b'): boolean {
     const board = chess.board();
-    const oppPieces: string[] = [];
-    const flagPieces: string[] = [];
+    // `color` = the potential WINNER (opponent of the player who timed out)
+    // We check if THIS side has sufficient material to deliver checkmate.
+    const winnerPieces: string[] = [];
+    const loserPieces: string[] = [];
 
     for (const row of board) {
       for (const piece of row) {
         if (piece) {
           if (piece.color === color) {
-            oppPieces.push(piece.type);
+            winnerPieces.push(piece.type);
           } else {
-            flagPieces.push(piece.type);
+            loserPieces.push(piece.type);
           }
         }
       }
     }
 
-    // Opponent only has King -> draw
-    if (oppPieces.length === 1) {
+    // Winner only has King -> draw (insufficient material to checkmate)
+    if (winnerPieces.length === 1) {
       return false;
     }
 
-    // Opponent has King + Bishop vs lone King -> draw
+    // Winner has King + Bishop vs lone King -> draw
     if (
-      oppPieces.length === 2 &&
-      oppPieces.includes('b') &&
-      flagPieces.length === 1
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('b') &&
+      loserPieces.length === 1
     ) {
       return false;
     }
 
-    // Opponent has King + Knight vs lone King -> draw
+    // Winner has King + Knight vs lone King -> draw
     if (
-      oppPieces.length === 2 &&
-      oppPieces.includes('n') &&
-      flagPieces.length === 1
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('n') &&
+      loserPieces.length === 1
     ) {
       return false;
     }
 
-    // Opponent has King + Bishop vs King + Bishop (same color) -> draw
+    // Winner has King + Bishop vs King + Bishop (same color squares) -> draw
     if (
-      oppPieces.length === 2 &&
-      oppPieces.includes('b') &&
-      flagPieces.length === 2 &&
-      flagPieces.includes('b')
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('b') &&
+      loserPieces.length === 2 &&
+      loserPieces.includes('b')
     ) {
-      const oppBishopSquare = this.findBishopSquare(board, color);
-      const flagBishopSquare = this.findBishopSquare(
-        board,
-        color === 'w' ? 'b' : 'w',
-      );
-      if (oppBishopSquare && flagBishopSquare) {
+      const winnerBishopSquare = this.findBishopSquare(board, color);
+      const loserBishopSquare = this.findBishopSquare(board, color === 'w' ? 'b' : 'w');
+      if (winnerBishopSquare && loserBishopSquare) {
         const sameColor =
-          (oppBishopSquare[0].charCodeAt(0) + parseInt(oppBishopSquare[1])) %
+          (winnerBishopSquare[0].charCodeAt(0) + parseInt(winnerBishopSquare[1])) %
             2 ===
-          (flagBishopSquare[0].charCodeAt(0) + parseInt(flagBishopSquare[1])) %
+          (loserBishopSquare[0].charCodeAt(0) + parseInt(loserBishopSquare[1])) %
             2;
         if (sameColor) return false;
       }
@@ -631,7 +630,9 @@ export class GameService {
 
         if (isReplicaSetError) {
           this.logger.warn(
-            'Transactions are not supported by this MongoDB topology (replica set required). Falling back to non-transactional updates.',
+            'Transactions are not supported by this MongoDB topology (replica set required). Falling back to non-transactional updates. ' +
+              'NOTE: In this fallback path, game.save() and player rating updates execute sequentially without atomicity. ' +
+              'A crash between them could leave ratings inconsistent. This is a known trade-off for MongoDB Memory Server compatibility.',
           );
           await session.endSession();
           session = null;
@@ -649,6 +650,10 @@ export class GameService {
       }
     }
 
+    // FALLBACK PATH (no transaction): game.save() and player rating updates are NOT atomic.
+    // If the process crashes between them, ratings may become inconsistent.
+    // This is acceptable for MongoDB Memory Server (test env) which doesn't support replica sets.
+    // In production with a replica set, the transactional path above is used.
     await this.applyRatingChangesInSession(game, null);
   }
 

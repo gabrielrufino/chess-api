@@ -605,4 +605,85 @@ describe('GameModule (e2e)', () => {
         .catch(done);
     });
   });
+
+  describe('POST /games/:id/resign', () => {
+    it('Should allow a player to resign and end the game with opponent as winner', async () => {
+      const { authUserId: player1Id } = await createPlayer(app);
+      const { authUserId: player2Id } = await createPlayer(app);
+
+      const res1 = await client
+        .post('/games')
+        .set('x-user-id', player1Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      const gameId = res1.body._id as string;
+
+      const res2 = await client
+        .post('/games')
+        .set('x-user-id', player2Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      // Player 1 (white) resigns
+      const resignRes = await client
+        .post(`/games/${gameId}/resign`)
+        .set('x-user-id', player1Id)
+        .expect(HttpStatus.OK);
+
+      expect(resignRes.body.status).toBe('RESIGNED');
+      expect(resignRes.body.winnerId).toBe(res2.body.blackPlayerId);
+      expect(resignRes.body.pgn).toContain('[Result "0-1"]');
+    });
+
+    it('Should return 403 if non-player tries to resign', async () => {
+      const { authUserId: player1Id } = await createPlayer(app);
+      const { authUserId: player2Id } = await createPlayer(app);
+      const { authUserId: outsiderId } = await createPlayer(app);
+
+      const res1 = await client
+        .post('/games')
+        .set('x-user-id', player1Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      const gameId = res1.body._id as string;
+
+      await client
+        .post('/games')
+        .set('x-user-id', player2Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      await client
+        .post(`/games/${gameId}/resign`)
+        .set('x-user-id', outsiderId)
+        .expect(HttpStatus.FORBIDDEN);
+    });
+
+    it('Should return 400 if trying to resign a finished game', async () => {
+      const { authUserId: player1Id } = await createPlayer(app);
+      const { authUserId: player2Id } = await createPlayer(app);
+
+      const res1 = await client
+        .post('/games')
+        .set('x-user-id', player1Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      const gameId = res1.body._id as string;
+
+      await client
+        .post('/games')
+        .set('x-user-id', player2Id)
+        .send({ duration: GameDurationEnum.FiveMinutes });
+
+      // Player 1 resigns
+      await client
+        .post(`/games/${gameId}/resign`)
+        .set('x-user-id', player1Id)
+        .expect(HttpStatus.OK);
+
+      // Trying to resign again should fail
+      await client
+        .post(`/games/${gameId}/resign`)
+        .set('x-user-id', player1Id)
+        .expect(HttpStatus.BAD_REQUEST);
+    });
+  });
 });
