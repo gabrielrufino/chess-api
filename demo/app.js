@@ -644,8 +644,8 @@ function startSSE() {
   if (state.sse) { state.sse.close(); state.sse = null; }
   state.sseClosed = false;
 
-  // The stream endpoint is public and never reads the token — no secrets in URLs.
-  const url = `${API_BASE_URL}/games/${state.gameId}/sse`;
+  // Include JWT in query string for authentication (EventSource doesn't support headers)
+  const url = `${API_BASE_URL}/games/${state.gameId}/sse?token=${encodeURIComponent(state.token || '')}`;
   const es = new EventSource(url);
   state.sse = es;
 

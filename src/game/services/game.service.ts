@@ -229,7 +229,7 @@ export class GameService {
     }
   }
 
-  private canPossibilyCheckmate(chess: Chess, color: 'w' | 'b'): boolean {
+  private canPossiblyCheckmate(chess: Chess, color: 'w' | 'b'): boolean {
     const board = chess.board();
     const oppPieces: string[] = [];
     const flagPieces: string[] = [];
@@ -246,12 +246,12 @@ export class GameService {
       }
     }
 
-    // Opponent only has King
+    // Opponent only has King -> draw
     if (oppPieces.length === 1) {
       return false;
     }
 
-    // If opponent has King + Bishop, and flagging player has only King
+    // Opponent has King + Bishop vs lone King -> draw
     if (
       oppPieces.length === 2 &&
       oppPieces.includes('b') &&
@@ -260,7 +260,7 @@ export class GameService {
       return false;
     }
 
-    // If opponent has King + Knight, and flagging player has only King
+    // Opponent has King + Knight vs lone King -> draw
     if (
       oppPieces.length === 2 &&
       oppPieces.includes('n') &&
@@ -269,11 +269,47 @@ export class GameService {
       return false;
     }
 
-    if (chess.isInsufficientMaterial()) {
-      return false;
+    // Opponent has King + Bishop vs King + Bishop (same color) -> draw
+    if (
+      oppPieces.length === 2 &&
+      oppPieces.includes('b') &&
+      flagPieces.length === 2 &&
+      flagPieces.includes('b')
+    ) {
+      const oppBishopSquare = this.findBishopSquare(board, color);
+      const flagBishopSquare = this.findBishopSquare(
+        board,
+        color === 'w' ? 'b' : 'w',
+      );
+      if (oppBishopSquare && flagBishopSquare) {
+        const sameColor =
+          (oppBishopSquare[0].charCodeAt(0) + parseInt(oppBishopSquare[1])) %
+            2 ===
+          (flagBishopSquare[0].charCodeAt(0) + parseInt(flagBishopSquare[1])) %
+            2;
+        if (sameColor) return false;
+      }
     }
 
-    return oppPieces.some((type) => type !== 'k');
+    return true;
+  }
+
+  private findBishopSquare(
+    board: ReturnType<Chess['board']>,
+    color: 'w' | 'b',
+  ): [string, string] | null {
+    for (let rowIdx = 0; rowIdx < board.length; rowIdx++) {
+      const row = board[rowIdx];
+      for (let colIdx = 0; colIdx < row.length; colIdx++) {
+        const piece = row[colIdx];
+        if (piece && piece.color === color && piece.type === 'b') {
+          const file = String.fromCharCode(97 + colIdx);
+          const rank = String(8 - rowIdx);
+          return [file, rank];
+        }
+      }
+    }
+    return null;
   }
 
   private async handleTimeControl(
@@ -282,6 +318,10 @@ export class GameService {
     now: Date,
     chess: Chess,
   ): Promise<void> {
+    if (game.status !== GameStatusEnum.IN_PROGRESS) {
+      return;
+    }
+
     if (
       !game.lastMoveAt ||
       game.whiteTimeRemainingMs === undefined ||
@@ -296,7 +336,7 @@ export class GameService {
       game.whiteTimeRemainingMs = remaining;
       if (remaining <= 0) {
         game.whiteTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'b');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'b');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.blackPlayerId;
@@ -314,7 +354,7 @@ export class GameService {
       game.blackTimeRemainingMs = remaining;
       if (remaining <= 0) {
         game.blackTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'w');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'w');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.whitePlayerId;
@@ -414,7 +454,7 @@ export class GameService {
     if (remaining <= 0) {
       if (isWhiteTurn) {
         game.whiteTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'b');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'b');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.blackPlayerId;
@@ -424,7 +464,7 @@ export class GameService {
         }
       } else {
         game.blackTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'w');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'w');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.whitePlayerId;
@@ -520,14 +560,17 @@ export class GameService {
 
     if (!game.pgn) {
       // Game ended before the first move (e.g. immediate resign): generate
-      // a minimal PGN so the record still carries the result. Skip silently
-      // if the position cannot be reconstructed — stamping is best-effort.
+      // a minimal PGN so the record still carries the result.
       try {
         const chess = this.loadChessGame(game);
         chess.header('Result', result);
         game.pgn = chess.pgn();
-      } catch {
-        return;
+      } catch (err) {
+        this.logger.warn(
+          `Failed to generate minimal PGN for game ${String(game._id)}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        // Fallback: create a minimal PGN string with just the result
+        game.pgn = `[Result "${result}"]\n\n*`;
       }
       return;
     }
@@ -554,6 +597,10 @@ export class GameService {
       return;
     }
 
+    await this.applyRatingChanges(game);
+  }
+
+  private async applyRatingChanges(game: GameDocument): Promise<void> {
     let session: ClientSession | null = null;
     try {
       session = await this.gameModel.db.startSession();
@@ -566,80 +613,21 @@ export class GameService {
     if (session) {
       try {
         await session.withTransaction(async () => {
-          const whitePlayer = await this.playerModel
-            .findById(game.whitePlayerId)
-            .session(session);
-          const blackPlayer = await this.playerModel
-            .findById(game.blackPlayerId)
-            .session(session);
-
-          const whiteRating = whitePlayer?.rating ?? 1200;
-          const blackRating = blackPlayer?.rating ?? 1200;
-
-          let result: GameResult;
-          if (game.status === GameStatusEnum.DRAW) {
-            result = GameResult.DRAW;
-          } else if (
-            game.winnerId?.toString() === game.whitePlayerId?.toString()
-          ) {
-            result = GameResult.WHITE_WINS;
-          } else {
-            result = GameResult.BLACK_WINS;
-          }
-
-          const ratingChanges = calculateRatingChanges(
-            whiteRating,
-            blackRating,
-            result,
-          );
-
-          game.whiteRatingChange = ratingChanges.white.delta;
-          game.blackRatingChange = ratingChanges.black.delta;
-
-          await game.save({ session });
-
-          await this.playerModel.updateOne(
-            { _id: game.whitePlayerId },
-            [
-              {
-                $set: {
-                  rating: {
-                    $add: [
-                      { $ifNull: ['$rating', 1200] },
-                      ratingChanges.white.delta,
-                    ],
-                  },
-                },
-              },
-            ],
-            { session, updatePipeline: true },
-          );
-
-          await this.playerModel.updateOne(
-            { _id: game.blackPlayerId },
-            [
-              {
-                $set: {
-                  rating: {
-                    $add: [
-                      { $ifNull: ['$rating', 1200] },
-                      ratingChanges.black.delta,
-                    ],
-                  },
-                },
-              },
-            ],
-            { session, updatePipeline: true },
-          );
+          await this.applyRatingChangesInSession(game, session);
         });
         return;
       } catch (err) {
         const errObj = err as Record<string, unknown>;
+        const originalErr = errObj.originalError as
+          Record<string, unknown> | undefined;
         const isReplicaSetError =
           err instanceof Error &&
           (err.message.includes('Transaction numbers are only allowed') ||
+            err.message.includes('retryable writes') ||
             errObj.code === 20 ||
-            errObj.codeName === 'IllegalOperation');
+            errObj.codeName === 'IllegalOperation' ||
+            originalErr?.code === 20 ||
+            originalErr?.codeName === 'IllegalOperation');
 
         if (isReplicaSetError) {
           this.logger.warn(
@@ -661,8 +649,28 @@ export class GameService {
       }
     }
 
-    const whiteRating = game.whitePlayer.rating || 1200;
-    const blackRating = game.blackPlayer.rating || 1200;
+    await this.applyRatingChangesInSession(game, null);
+  }
+
+  private async applyRatingChangesInSession(
+    game: GameDocument,
+    session: ClientSession | null,
+  ): Promise<void> {
+    // Use already populated players if available (from main code paths),
+    // otherwise fetch from DB (e.g., in tests or edge cases)
+    const whitePlayer = game.whitePlayer
+      ? game.whitePlayer
+      : await this.playerModel
+          .findById(game.whitePlayerId)
+          .session(session ?? undefined);
+    const blackPlayer = game.blackPlayer
+      ? game.blackPlayer
+      : await this.playerModel
+          .findById(game.blackPlayerId)
+          .session(session ?? undefined);
+
+    const whiteRating = whitePlayer?.rating ?? 1200;
+    const blackRating = blackPlayer?.rating ?? 1200;
 
     let result: GameResult;
     if (game.status === GameStatusEnum.DRAW) {
@@ -682,42 +690,35 @@ export class GameService {
     game.whiteRatingChange = ratingChanges.white.delta;
     game.blackRatingChange = ratingChanges.black.delta;
 
-    await game.save();
+    await game.save({ session: session ?? undefined });
 
-    await Promise.all([
-      this.playerModel.updateOne(
-        { _id: game.whitePlayerId },
-        [
-          {
-            $set: {
-              rating: {
-                $add: [
-                  { $ifNull: ['$rating', 1200] },
-                  ratingChanges.white.delta,
-                ],
-              },
+    await this.playerModel.updateOne(
+      { _id: game.whitePlayerId },
+      [
+        {
+          $set: {
+            rating: {
+              $add: [{ $ifNull: ['$rating', 1200] }, ratingChanges.white.delta],
             },
           },
-        ],
-        { updatePipeline: true },
-      ),
-      this.playerModel.updateOne(
-        { _id: game.blackPlayerId },
-        [
-          {
-            $set: {
-              rating: {
-                $add: [
-                  { $ifNull: ['$rating', 1200] },
-                  ratingChanges.black.delta,
-                ],
-              },
+        },
+      ],
+      { session: session ?? undefined, updatePipeline: true },
+    );
+
+    await this.playerModel.updateOne(
+      { _id: game.blackPlayerId },
+      [
+        {
+          $set: {
+            rating: {
+              $add: [{ $ifNull: ['$rating', 1200] }, ratingChanges.black.delta],
             },
           },
-        ],
-        { updatePipeline: true },
-      ),
-    ]);
+        },
+      ],
+      { session: session ?? undefined, updatePipeline: true },
+    );
   }
 
   private broadcastGameUpdate(game: GameDocument) {
