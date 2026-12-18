@@ -175,6 +175,7 @@ export class GameController {
   @ApiOkResponse({
     description: 'Connect to the game update stream via SSE.',
   })
+  @Public()
   @UseGuards(SseAuthGuard)
   @Sse(':id/sse')
   public async getGameSse(
