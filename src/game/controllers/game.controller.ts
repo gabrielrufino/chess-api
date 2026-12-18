@@ -8,9 +8,11 @@ import {
   Request,
   NotFoundException,
   Query,
+  HttpCode,
   UseInterceptors,
   Sse,
   MessageEvent,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import {
@@ -26,6 +28,7 @@ import { CreateGameDto } from '../dto/create-game.dto';
 import { CreateMoveDto } from '../dto/create-move.dto';
 import { GameService } from '../services/game.service';
 import { AuthGuard } from 'src/auth/guards/auth.guard';
+import { SseAuthGuard } from 'src/auth/guards/sse-auth.guard';
 import { AuthRequest } from 'src/auth/interfaces/auth-user.interface';
 import {
   GameDto,
@@ -155,17 +158,42 @@ export class GameController {
   }
 
   @ApiOkResponse({
+    description: 'Resign the game. The opponent wins.',
+    type: GameDto,
+  })
+  @HttpCode(200)
+  @Post(':id/resign')
+  public async resign(
+    @Request() request: AuthRequest,
+    @Param('id', ParseMongoIdPipe) id: string,
+  ): Promise<GameDto> {
+    const user = request.user;
+    const game = await this.gameService.resign(id, user);
+    return plainToInstance(GameDto, game.toJSON());
+  }
+
+  @ApiOkResponse({
     description: 'Connect to the game update stream via SSE.',
   })
   @Public()
+  @UseGuards(SseAuthGuard)
   @Sse(':id/sse')
   public async getGameSse(
+    @Request() request: AuthRequest,
     @Param('id', ParseMongoIdPipe) id: string,
   ): Promise<Observable<MessageEvent>> {
     const game = await this.gameService.findOne(id);
     if (!game) {
       throw new NotFoundException(`Game with ID ${id} not found`);
     }
+
+    const userId = request.user.sub;
+    const whiteUserId = game.whitePlayer?.userId?.toString();
+    const blackUserId = game.blackPlayer?.userId?.toString();
+    if (whiteUserId !== userId && blackUserId !== userId) {
+      throw new UnauthorizedException('You are not a player in this game');
+    }
+
     return this.gameService.getGameUpdates$(id);
   }
 }

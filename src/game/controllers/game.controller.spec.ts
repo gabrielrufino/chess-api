@@ -34,6 +34,7 @@ describe(GameController.name, () => {
             makeMove: jest.fn(),
             getDurations: jest.fn(),
             claimTimeout: jest.fn(),
+            resign: jest.fn(),
           },
         },
         {
@@ -187,6 +188,22 @@ describe(GameController.name, () => {
 
       // eslint-disable-next-line @typescript-eslint/unbound-method
       expect(service.claimTimeout).toHaveBeenCalledWith('game1', request.user);
+      expect(result).toEqual(expect.objectContaining({ _id: 'game1' }));
+    });
+  });
+
+  describe(GameController.prototype.resign.name, () => {
+    it('should resign and return a GameDto', async () => {
+      const request = { user: { sub: 'user-id' } };
+      const mockGame = { _id: 'game1', toJSON: () => ({ _id: 'game1' }) };
+      jest.spyOn(service, 'resign').mockResolvedValue(mockGame as any);
+
+      /* eslint-disable @typescript-eslint/no-unsafe-argument */
+      const result = await controller.resign(request as any, 'game1');
+      /* eslint-enable @typescript-eslint/no-unsafe-argument */
+
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(service.resign).toHaveBeenCalledWith('game1', request.user);
       expect(result).toEqual(expect.objectContaining({ _id: 'game1' }));
     });
   });

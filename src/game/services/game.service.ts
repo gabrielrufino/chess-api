@@ -229,51 +229,86 @@ export class GameService {
     }
   }
 
-  private canPossibilyCheckmate(chess: Chess, color: 'w' | 'b'): boolean {
+  private canPossiblyCheckmate(chess: Chess, color: 'w' | 'b'): boolean {
     const board = chess.board();
-    const oppPieces: string[] = [];
-    const flagPieces: string[] = [];
+    // `color` = the potential WINNER (opponent of the player who timed out)
+    // We check if THIS side has sufficient material to deliver checkmate.
+    const winnerPieces: string[] = [];
+    const loserPieces: string[] = [];
 
     for (const row of board) {
       for (const piece of row) {
         if (piece) {
           if (piece.color === color) {
-            oppPieces.push(piece.type);
+            winnerPieces.push(piece.type);
           } else {
-            flagPieces.push(piece.type);
+            loserPieces.push(piece.type);
           }
         }
       }
     }
 
-    // Opponent only has King
-    if (oppPieces.length === 1) {
+    // Winner only has King -> draw (insufficient material to checkmate)
+    if (winnerPieces.length === 1) {
       return false;
     }
 
-    // If opponent has King + Bishop, and flagging player has only King
+    // Winner has King + Bishop vs lone King -> draw
     if (
-      oppPieces.length === 2 &&
-      oppPieces.includes('b') &&
-      flagPieces.length === 1
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('b') &&
+      loserPieces.length === 1
     ) {
       return false;
     }
 
-    // If opponent has King + Knight, and flagging player has only King
+    // Winner has King + Knight vs lone King -> draw
     if (
-      oppPieces.length === 2 &&
-      oppPieces.includes('n') &&
-      flagPieces.length === 1
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('n') &&
+      loserPieces.length === 1
     ) {
       return false;
     }
 
-    if (chess.isInsufficientMaterial()) {
-      return false;
+    // Winner has King + Bishop vs King + Bishop (same color squares) -> draw
+    if (
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('b') &&
+      loserPieces.length === 2 &&
+      loserPieces.includes('b')
+    ) {
+      const winnerBishopSquare = this.findBishopSquare(board, color);
+      const loserBishopSquare = this.findBishopSquare(board, color === 'w' ? 'b' : 'w');
+      if (winnerBishopSquare && loserBishopSquare) {
+        const sameColor =
+          (winnerBishopSquare[0].charCodeAt(0) + parseInt(winnerBishopSquare[1])) %
+            2 ===
+          (loserBishopSquare[0].charCodeAt(0) + parseInt(loserBishopSquare[1])) %
+            2;
+        if (sameColor) return false;
+      }
     }
 
-    return oppPieces.some((type) => type !== 'k');
+    return true;
+  }
+
+  private findBishopSquare(
+    board: ReturnType<Chess['board']>,
+    color: 'w' | 'b',
+  ): [string, string] | null {
+    for (let rowIdx = 0; rowIdx < board.length; rowIdx++) {
+      const row = board[rowIdx];
+      for (let colIdx = 0; colIdx < row.length; colIdx++) {
+        const piece = row[colIdx];
+        if (piece && piece.color === color && piece.type === 'b') {
+          const file = String.fromCharCode(97 + colIdx);
+          const rank = String(8 - rowIdx);
+          return [file, rank];
+        }
+      }
+    }
+    return null;
   }
 
   private async handleTimeControl(
@@ -282,6 +317,10 @@ export class GameService {
     now: Date,
     chess: Chess,
   ): Promise<void> {
+    if (game.status !== GameStatusEnum.IN_PROGRESS) {
+      return;
+    }
+
     if (
       !game.lastMoveAt ||
       game.whiteTimeRemainingMs === undefined ||
@@ -296,7 +335,7 @@ export class GameService {
       game.whiteTimeRemainingMs = remaining;
       if (remaining <= 0) {
         game.whiteTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'b');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'b');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.blackPlayerId;
@@ -314,7 +353,7 @@ export class GameService {
       game.blackTimeRemainingMs = remaining;
       if (remaining <= 0) {
         game.blackTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'w');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'w');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.whitePlayerId;
@@ -414,7 +453,7 @@ export class GameService {
     if (remaining <= 0) {
       if (isWhiteTurn) {
         game.whiteTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'b');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'b');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.blackPlayerId;
@@ -424,7 +463,7 @@ export class GameService {
         }
       } else {
         game.blackTimeRemainingMs = 0;
-        const canCheckmate = this.canPossibilyCheckmate(chess, 'w');
+        const canCheckmate = this.canPossiblyCheckmate(chess, 'w');
         if (canCheckmate) {
           game.status = GameStatusEnum.TIMEOUT;
           game.winnerId = game.whitePlayerId;
@@ -440,6 +479,53 @@ export class GameService {
     }
 
     throw new BadRequestException('Time is not up yet');
+  }
+
+  public async resign(id: string, authUser: AuthUser) {
+    const game = await this.gameModel
+      .findById(id)
+      .populate('whitePlayer')
+      .populate('blackPlayer');
+    if (!game) {
+      throw new NotFoundException('Game not found');
+    }
+
+    if (game.status !== GameStatusEnum.IN_PROGRESS) {
+      throw new BadRequestException('Game is not in progress');
+    }
+
+    if (!game.whitePlayerId || !game.blackPlayerId) {
+      throw new BadRequestException('Game is not full yet');
+    }
+
+    const player = await this.playerModel.findOne({
+      userId: authUser.sub,
+      deletedAt: null,
+    });
+    if (!player) {
+      throw new NotFoundException('Player not found');
+    }
+
+    const playerIdStr = player._id.toString();
+    if (
+      playerIdStr !== game.whitePlayerId.toString() &&
+      playerIdStr !== game.blackPlayerId.toString()
+    ) {
+      throw new ForbiddenException('You are not a player in this game');
+    }
+
+    game.status = GameStatusEnum.RESIGNED;
+    game.winnerId =
+      playerIdStr === game.whitePlayerId.toString()
+        ? game.blackPlayerId
+        : game.whitePlayerId;
+    game.lastMoveAt = new Date();
+
+    await this.processGameEnd(game);
+    await game.save();
+    this.broadcastGameUpdate(game);
+
+    return game;
   }
 
   /**
@@ -458,7 +544,44 @@ export class GameService {
     return currentTimeMs - elapsedMs;
   }
 
+  /**
+   * Writes the final outcome into the stored PGN (result header and the
+   * trailing `*` of the movetext). Called on every terminal path.
+   */
+  private stampPgnResult(game: GameDocument): void {
+    let result = '1/2-1/2';
+    if (game.winnerId) {
+      result =
+        game.winnerId.toString() === game.whitePlayerId?.toString()
+          ? '1-0'
+          : '0-1';
+    }
+
+    if (!game.pgn) {
+      // Game ended before the first move (e.g. immediate resign): generate
+      // a minimal PGN so the record still carries the result.
+      try {
+        const chess = this.loadChessGame(game);
+        chess.header('Result', result);
+        game.pgn = chess.pgn();
+      } catch (err) {
+        this.logger.warn(
+          `Failed to generate minimal PGN for game ${String(game._id)}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        // Fallback: create a minimal PGN string with just the result
+        game.pgn = `[Result "${result}"]\n\n*`;
+      }
+      return;
+    }
+
+    game.pgn = game.pgn
+      .replace(/\[Result "[^"]*"\]/, `[Result "${result}"]`)
+      .replace(/\s\*\s*$/, ` ${result}`);
+  }
+
   private async processGameEnd(game: GameDocument): Promise<void> {
+    this.stampPgnResult(game);
+
     if (!game.whitePlayer || !game.blackPlayer) {
       this.logger.warn(
         `Cannot process rating for game ${String(game._id)} without populated players`,
@@ -473,6 +596,10 @@ export class GameService {
       return;
     }
 
+    await this.applyRatingChanges(game);
+  }
+
+  private async applyRatingChanges(game: GameDocument): Promise<void> {
     let session: ClientSession | null = null;
     try {
       session = await this.gameModel.db.startSession();
@@ -485,84 +612,27 @@ export class GameService {
     if (session) {
       try {
         await session.withTransaction(async () => {
-          const whitePlayer = await this.playerModel
-            .findById(game.whitePlayerId)
-            .session(session);
-          const blackPlayer = await this.playerModel
-            .findById(game.blackPlayerId)
-            .session(session);
-
-          const whiteRating = whitePlayer?.rating ?? 1200;
-          const blackRating = blackPlayer?.rating ?? 1200;
-
-          let result: GameResult;
-          if (game.status === GameStatusEnum.DRAW) {
-            result = GameResult.DRAW;
-          } else if (
-            game.winnerId?.toString() === game.whitePlayerId?.toString()
-          ) {
-            result = GameResult.WHITE_WINS;
-          } else {
-            result = GameResult.BLACK_WINS;
-          }
-
-          const ratingChanges = calculateRatingChanges(
-            whiteRating,
-            blackRating,
-            result,
-          );
-
-          game.whiteRatingChange = ratingChanges.white.delta;
-          game.blackRatingChange = ratingChanges.black.delta;
-
-          await game.save({ session });
-
-          await this.playerModel.updateOne(
-            { _id: game.whitePlayerId },
-            [
-              {
-                $set: {
-                  rating: {
-                    $add: [
-                      { $ifNull: ['$rating', 1200] },
-                      ratingChanges.white.delta,
-                    ],
-                  },
-                },
-              },
-            ],
-            { session, updatePipeline: true },
-          );
-
-          await this.playerModel.updateOne(
-            { _id: game.blackPlayerId },
-            [
-              {
-                $set: {
-                  rating: {
-                    $add: [
-                      { $ifNull: ['$rating', 1200] },
-                      ratingChanges.black.delta,
-                    ],
-                  },
-                },
-              },
-            ],
-            { session, updatePipeline: true },
-          );
+          await this.applyRatingChangesInSession(game, session);
         });
         return;
       } catch (err) {
         const errObj = err as Record<string, unknown>;
+        const originalErr = errObj.originalError as
+          Record<string, unknown> | undefined;
         const isReplicaSetError =
           err instanceof Error &&
           (err.message.includes('Transaction numbers are only allowed') ||
+            err.message.includes('retryable writes') ||
             errObj.code === 20 ||
-            errObj.codeName === 'IllegalOperation');
+            errObj.codeName === 'IllegalOperation' ||
+            originalErr?.code === 20 ||
+            originalErr?.codeName === 'IllegalOperation');
 
         if (isReplicaSetError) {
           this.logger.warn(
-            'Transactions are not supported by this MongoDB topology (replica set required). Falling back to non-transactional updates.',
+            'Transactions are not supported by this MongoDB topology (replica set required). Falling back to non-transactional updates. ' +
+              'NOTE: In this fallback path, game.save() and player rating updates execute sequentially without atomicity. ' +
+              'A crash between them could leave ratings inconsistent. This is a known trade-off for MongoDB Memory Server compatibility.',
           );
           await session.endSession();
           session = null;
@@ -580,8 +650,32 @@ export class GameService {
       }
     }
 
-    const whiteRating = game.whitePlayer.rating || 1200;
-    const blackRating = game.blackPlayer.rating || 1200;
+    // FALLBACK PATH (no transaction): game.save() and player rating updates are NOT atomic.
+    // If the process crashes between them, ratings may become inconsistent.
+    // This is acceptable for MongoDB Memory Server (test env) which doesn't support replica sets.
+    // In production with a replica set, the transactional path above is used.
+    await this.applyRatingChangesInSession(game, null);
+  }
+
+  private async applyRatingChangesInSession(
+    game: GameDocument,
+    session: ClientSession | null,
+  ): Promise<void> {
+    // Use already populated players if available (from main code paths),
+    // otherwise fetch from DB (e.g., in tests or edge cases)
+    const whitePlayer = game.whitePlayer
+      ? game.whitePlayer
+      : await this.playerModel
+          .findById(game.whitePlayerId)
+          .session(session ?? undefined);
+    const blackPlayer = game.blackPlayer
+      ? game.blackPlayer
+      : await this.playerModel
+          .findById(game.blackPlayerId)
+          .session(session ?? undefined);
+
+    const whiteRating = whitePlayer?.rating ?? 1200;
+    const blackRating = blackPlayer?.rating ?? 1200;
 
     let result: GameResult;
     if (game.status === GameStatusEnum.DRAW) {
@@ -601,42 +695,35 @@ export class GameService {
     game.whiteRatingChange = ratingChanges.white.delta;
     game.blackRatingChange = ratingChanges.black.delta;
 
-    await game.save();
+    await game.save({ session: session ?? undefined });
 
-    await Promise.all([
-      this.playerModel.updateOne(
-        { _id: game.whitePlayerId },
-        [
-          {
-            $set: {
-              rating: {
-                $add: [
-                  { $ifNull: ['$rating', 1200] },
-                  ratingChanges.white.delta,
-                ],
-              },
+    await this.playerModel.updateOne(
+      { _id: game.whitePlayerId },
+      [
+        {
+          $set: {
+            rating: {
+              $add: [{ $ifNull: ['$rating', 1200] }, ratingChanges.white.delta],
             },
           },
-        ],
-        { updatePipeline: true },
-      ),
-      this.playerModel.updateOne(
-        { _id: game.blackPlayerId },
-        [
-          {
-            $set: {
-              rating: {
-                $add: [
-                  { $ifNull: ['$rating', 1200] },
-                  ratingChanges.black.delta,
-                ],
-              },
+        },
+      ],
+      { session: session ?? undefined, updatePipeline: true },
+    );
+
+    await this.playerModel.updateOne(
+      { _id: game.blackPlayerId },
+      [
+        {
+          $set: {
+            rating: {
+              $add: [{ $ifNull: ['$rating', 1200] }, ratingChanges.black.delta],
             },
           },
-        ],
-        { updatePipeline: true },
-      ),
-    ]);
+        },
+      ],
+      { session: session ?? undefined, updatePipeline: true },
+    );
   }
 
   private broadcastGameUpdate(game: GameDocument) {

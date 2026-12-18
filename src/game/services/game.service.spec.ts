@@ -454,6 +454,88 @@ describe(GameService.name, () => {
     });
   });
 
+  describe('GameService.prototype.canPossiblyCheckmate', () => {
+    const mockChess = (fen: string) => {
+      const chess = new Chess();
+      chess.load(fen);
+      return chess;
+    };
+
+    // Helper: white to move, black pieces = potential winner (color 'b' passed to fn)
+    // The function receives the color of the potential WINNER (opponent of timed-out player)
+    // So we test from the perspective of the side that DIDN'T time out.
+
+    it('should return false when potential loser has only a King (K vs K)', () => {
+      // White to move, only Kings on board. If white times out, black (color 'b') cannot checkmate.
+      const chess = mockChess('8/8/8/8/8/8/K7/k7 w - - 0 1');
+      // color = 'b' means black is the potential winner
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when potential loser has K+B vs lone K (K+B vs K)', () => {
+      // White has King+Bishop, black has only King. White to move (times out).
+      // Black (color 'b') cannot checkmate lone King.
+      const chess = mockChess('8/8/8/8/8/5B2/K7/k7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when potential loser has K+N vs lone K (K+N vs K)', () => {
+      // White has King+Knight, black has only King. White to move (times out).
+      // Black (color 'b') cannot checkmate lone King.
+      const chess = mockChess('8/8/8/8/8/5N2/K7/k7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when both sides have K+B on same color squares (K+B vs K+B same color)', () => {
+      // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
+      // Black: King on b8 (dark), Bishop on d8 (dark) -> dark squares
+      // White to move (times out). Black (color 'b') cannot force checkmate.
+      // Valid FEN: white K on a1, B on c1; black K on b8, B on d8
+      const chess = mockChess('1k1b4/8/8/8/8/8/8/K1B5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return true when both sides have K+B on opposite color squares (K+B vs K+B opposite color)', () => {
+      // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
+      // Black: King on a8 (light), Bishop on c8 (light) -> light squares
+      // White to move (times out). Black (color 'b') CAN checkmate (opposite colors).
+      // Valid FEN: white K on a1, B on c1; black K on a8, B on c8
+      const chess = mockChess('k1b5/8/8/8/8/8/8/K1B5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has sufficient material (K+Q vs K)', () => {
+      // Black has King+Queen, white has only King. White to move (times out).
+      // Black (color 'b') CAN checkmate (queen vs king is winning).
+      const chess = mockChess('8/8/8/8/8/5q2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has K+R vs K (rook can checkmate)', () => {
+      const chess = mockChess('8/8/8/8/8/5r2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should return true when potential winner has K+P vs K (pawn can promote)', () => {
+      const chess = mockChess('8/8/8/8/8/5p2/k7/K7 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+    });
+
+    it('should work from black perspective (white is potential winner)', () => {
+      // Black to move, black has only King, white has King+Queen
+      // If black times out, white (color 'w') can checkmate.
+      const chess = mockChess('8/8/8/8/8/5Q2/K7/k7 b - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'w')).toBe(true);
+    });
+
+    it('should return false for K+B vs K from black perspective', () => {
+      // Black to move, black has only King, white has K+B
+      // If black times out, white (color 'w') cannot checkmate (K+B vs K is draw).
+      const chess = mockChess('8/8/8/8/8/5B2/K7/k7 b - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'w')).toBe(false);
+    });
+  });
+
   describe(GameService.prototype.makeMove.name, () => {
     it('should throw NotFoundException if game not found', async () => {
       jest.spyOn(gameModel, 'findById').mockReturnValue({
@@ -2074,6 +2156,131 @@ describe(GameService.name, () => {
           deletedAt: null,
         });
       });
+    });
+  });
+
+  describe(GameService.prototype.resign.name, () => {
+    const mockAuthUser = { sub: 'user1' } as AuthUser;
+
+    const mockResignableGame = (overrides: Record<string, unknown> = {}) => {
+      const gameMock = {
+        status: GameStatusEnum.IN_PROGRESS,
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        fen: new Chess().fen(),
+        pgn: '[Result "*"]\n\n1. e4 *',
+        save: jest.fn(),
+        ...overrides,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      return gameMock;
+    };
+
+    it('should throw NotFoundException if game not found', async () => {
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest
+          .fn()
+          .mockReturnValue({ populate: jest.fn().mockResolvedValue(null) }),
+      } as any);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw "Game is not in progress" if status is not IN_PROGRESS', async () => {
+      mockResignableGame({ status: GameStatusEnum.CHECKMATE });
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'Game is not in progress',
+      );
+    });
+
+    it('should throw "Game is not full yet" if black player is missing', async () => {
+      mockResignableGame({ blackPlayerId: undefined });
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'Game is not full yet',
+      );
+    });
+
+    it('should throw NotFoundException if player not found', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue(null);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw "You are not a player in this game" for outsiders', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player3' },
+      } as any);
+      await expect(service.resign('1', mockAuthUser)).rejects.toThrow(
+        'You are not a player in this game',
+      );
+    });
+
+    it('should set status RESIGNED and award the win to the opponent (white resigns)', async () => {
+      const gameMock = mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      const result = await service.resign('1', mockAuthUser);
+      expect(result.status).toBe(GameStatusEnum.RESIGNED);
+      expect(result.winnerId.toString()).toBe('player2');
+      expect(gameMock.save).toHaveBeenCalled();
+    });
+
+    it('should award the win to white when black resigns', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player2' },
+      } as any);
+
+      const result = await service.resign('1', { sub: 'user2' } as AuthUser);
+      expect(result.winnerId.toString()).toBe('player1');
+    });
+
+    it('should stamp the PGN result header and movetext', async () => {
+      const gameMock = mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await service.resign('1', mockAuthUser);
+      expect(gameMock.pgn).toContain('[Result "0-1"]');
+      expect(gameMock.pgn.trimEnd().endsWith('0-1')).toBe(true);
+      expect(gameMock.pgn).not.toContain('*');
+    });
+
+    it('should generate a PGN with the result when resigning before any move', async () => {
+      const gameMock = mockResignableGame({ pgn: '' });
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await service.resign('1', mockAuthUser);
+      expect(gameMock.pgn).toContain('[Result "0-1"]');
+      expect(gameMock.pgn.trimEnd().endsWith('0-1')).toBe(true);
+    });
+
+    it('should broadcast the resigned update', async () => {
+      mockResignableGame();
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+      const emitSpy = jest.spyOn(service['gameGateway'], 'emitGameUpdated');
+
+      await service.resign('1', mockAuthUser);
+
+      const [, gameDto] = emitSpy.mock.calls[0];
+      // broadcastGameUpdate swallows toJSON-less mocks; the emit still happens
+      expect(emitSpy).toHaveBeenCalledTimes(1);
+      expect(gameDto).toBeDefined();
     });
   });
 

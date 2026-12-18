@@ -58,13 +58,15 @@ Swagger docs: `http://localhost:3000/api`
 
 ## Demo
 
-An interactive front-end demo is included in the `demo/` folder. It uses [chessboard.js](https://chessboardjs.com/) for board rendering and polls the API every 2 seconds.
+An interactive front-end demo is included in the `demo/` folder. It uses [chessboard.js](https://chessboardjs.com/) for board rendering and receives game updates over Server-Sent Events (`GET /games/:id/sse`). The board supports drag on desktop, tap-to-move on touch devices, and a SAN/coordinate input for keyboards.
 
 ```bash
 npm run demo:start
 ```
 
 Open `http://localhost:8080` in **two browser tabs** — each tab joins as a different guest player and they are automatically matched into the same game.
+
+To run the demo against a different API instance, append `?api=<base-url>` (e.g. `http://localhost:8080/?api=https://chess-api.gabrielrufino.com`).
 
 ---
 
