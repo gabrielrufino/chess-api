@@ -26,7 +26,7 @@ describe(GameService.name, () => {
       findOne: jest.fn(),
       findById: jest.fn(),
       findOneAndUpdate: jest.fn(),
-      estimatedDocumentCount: jest.fn(),
+      countDocuments: jest.fn(),
       find: jest.fn(),
     } as unknown as Model<GameDocument>;
     playerModel = {
@@ -313,7 +313,7 @@ describe(GameService.name, () => {
       });
 
       const spyCount = jest
-        .spyOn(gameModel, 'estimatedDocumentCount')
+        .spyOn(gameModel, 'countDocuments')
         .mockResolvedValue(2);
       const spyFind = jest
         .spyOn(gameModel, 'find')
@@ -335,7 +335,7 @@ describe(GameService.name, () => {
         lean: jest.fn().mockResolvedValue(mockGames),
       };
       jest.spyOn(gameModel, 'find').mockReturnValue(findObj as any);
-      jest.spyOn(gameModel, 'estimatedDocumentCount').mockResolvedValue(2);
+      jest.spyOn(gameModel, 'countDocuments').mockResolvedValue(2);
 
       const result = await service.findAll();
       expect(findObj.skip).toHaveBeenCalledWith(0);
@@ -352,7 +352,7 @@ describe(GameService.name, () => {
         const firstPopulate = jest
           .fn()
           .mockReturnValue({ populate: secondPopulate });
-        jest.spyOn(gameModel, 'estimatedDocumentCount').mockResolvedValue(0);
+        jest.spyOn(gameModel, 'countDocuments').mockResolvedValue(0);
         jest.spyOn(gameModel, 'find').mockReturnValue({
           skip: jest.fn().mockReturnValue({
             limit: jest.fn().mockReturnValue({ populate: firstPopulate }),
