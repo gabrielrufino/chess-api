@@ -517,13 +517,21 @@ describe(GameService.name, () => {
       expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
     });
 
-    it('should return true when both sides have K+B on opposite color squares (K+B vs K+B opposite color)', () => {
+    it('should return false when both sides have K+B on opposite color squares (K+B vs K+B)', () => {
       // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
       // Black: King on a8 (light), Bishop on c8 (light) -> light squares
-      // White to move (times out). Black (color 'b') CAN checkmate (opposite colors).
+      // White to move (times out). Black (color 'b') cannot checkmate (K+B vs K+B is always draw).
       // Valid FEN: white K on a1, B on c1; black K on a8, B on c8
       const chess = mockChess('k1b5/8/8/8/8/8/8/K1B5 w - - 0 1');
-      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when both sides have K+N vs K+N', () => {
+      // White: King on a1, Knight on c1
+      // Black: King on a8, Knight on c8
+      // White to move (times out). Black (color 'b') cannot checkmate (K+N vs K+N is draw).
+      const chess = mockChess('k1n5/8/8/8/8/8/8/K1N5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
     });
 
     it('should return true when potential winner has sufficient material (K+Q vs K)', () => {

@@ -282,44 +282,27 @@ export class GameService {
       return false;
     }
 
-    // Winner has King + Bishop vs King + Bishop (same color squares) -> draw
+    // Winner has King + Bishop vs King + Bishop (any color) -> draw
     if (
       winnerPieces.length === 2 &&
       winnerPieces.includes('b') &&
       loserPieces.length === 2 &&
       loserPieces.includes('b')
     ) {
-      const winnerBishopSquare = this.findBishopSquare(board, color);
-      const loserBishopSquare = this.findBishopSquare(board, color === 'w' ? 'b' : 'w');
-      if (winnerBishopSquare && loserBishopSquare) {
-        const sameColor =
-          (winnerBishopSquare[0].charCodeAt(0) + parseInt(winnerBishopSquare[1])) %
-            2 ===
-          (loserBishopSquare[0].charCodeAt(0) + parseInt(loserBishopSquare[1])) %
-            2;
-        if (sameColor) return false;
-      }
+      return false;
+    }
+
+    // Winner has King + Knight vs King + Knight -> draw
+    if (
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('n') &&
+      loserPieces.length === 2 &&
+      loserPieces.includes('n')
+    ) {
+      return false;
     }
 
     return true;
-  }
-
-  private findBishopSquare(
-    board: ReturnType<Chess['board']>,
-    color: 'w' | 'b',
-  ): [string, string] | null {
-    for (let rowIdx = 0; rowIdx < board.length; rowIdx++) {
-      const row = board[rowIdx];
-      for (let colIdx = 0; colIdx < row.length; colIdx++) {
-        const piece = row[colIdx];
-        if (piece && piece.color === color && piece.type === 'b') {
-          const file = String.fromCharCode(97 + colIdx);
-          const rank = String(8 - rowIdx);
-          return [file, rank];
-        }
-      }
-    }
-    return null;
   }
 
   private async handleTimeControl(
