@@ -844,20 +844,21 @@ export class GameService {
 
   private loadChessGame(game: Pick<Game, 'pgn' | 'fen'>): Chess {
     const chess = new Chess();
+
+    if (!game.pgn && !game.fen) {
+      throw new BadRequestException('No game state found');
+    }
+
     try {
       if (game.pgn) {
         chess.loadPgn(game.pgn);
-      } else if (game.fen) {
-        chess.load(game.fen);
       } else {
-        throw new BadRequestException('No game state found');
+        chess.load(game.fen);
       }
-    } catch (e) {
-      if (e instanceof BadRequestException) {
-        throw e;
-      }
+    } catch {
       throw new BadRequestException('Invalid or corrupted game state');
     }
+
     return chess;
   }
 
