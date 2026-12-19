@@ -23,7 +23,7 @@
     "test:e2e:watch": "npm run test:e2e -- --watch",
     "test:mutation": "stryker run",
     "demo:start": "http-server ./demo -p 8080 -o --cors",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
