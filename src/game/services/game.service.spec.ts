@@ -6,6 +6,7 @@ import { GameStatusEnum } from '../enumerables/game-status.enum';
 import { GameDurationEnum } from '../enumerables/game-duration.enum';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -668,6 +669,33 @@ describe(GameService.name, () => {
           sub: 'user1',
         } as unknown as AuthUser),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should throw ConflictException when optimistic concurrency conflict occurs', async () => {
+      const versionError = new Error('Version conflict');
+      versionError.name = 'VersionError';
+      const mockSave = jest.fn().mockRejectedValue(versionError);
+      const gameMock = {
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        status: GameStatusEnum.IN_PROGRESS,
+        fen: new Chess().fen(),
+        save: mockSave,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await expect(
+        service.makeMove('1', { move: 'e4' }, {
+          sub: 'user1',
+        } as unknown as AuthUser),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('should execute move successfully and update game state', async () => {

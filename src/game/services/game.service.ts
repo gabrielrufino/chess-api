@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -204,7 +205,16 @@ export class GameService {
       await this.processGameEnd(game);
     }
 
-    await game.save();
+    try {
+      await game.save();
+    } catch (error) {
+      if (error instanceof Error && error.name === 'VersionError') {
+        throw new ConflictException(
+          'Game state has changed. Please refresh and try again.',
+        );
+      }
+      throw error;
+    }
     this.broadcastGameUpdate(game);
 
     return game;
