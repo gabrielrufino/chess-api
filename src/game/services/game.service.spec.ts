@@ -106,6 +106,22 @@ describe(GameService.name, () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('should throw BadRequestException if player already has a waiting game', async () => {
+      const mockPlayer = { _id: { toString: () => 'player1' } };
+      const mockWaitingGame = { _id: 'existingGame' };
+
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(mockWaitingGame as any);
+
+      await expect(
+        service.create({ duration: 'unlimited' } as any, mockAuthUser),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.create({ duration: 'unlimited' } as any, mockAuthUser),
+      ).rejects.toThrow('You already have a game waiting for an opponent');
+    });
+
     it('should join an existing waiting game when one is available', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       const mockWaitingGame = {
@@ -116,6 +132,7 @@ describe(GameService.name, () => {
       };
 
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(mockWaitingGame);
@@ -137,6 +154,7 @@ describe(GameService.name, () => {
       const mockNewGame = { _id: 'newGame1' };
 
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       jest.spyOn(gameModel, 'create').mockResolvedValue(mockNewGame as any);
 
@@ -155,6 +173,7 @@ describe(GameService.name, () => {
     it('should call findOneAndUpdate with exact arguments', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       const findOneAndUpdateSpy = jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(null);
@@ -191,6 +210,7 @@ describe(GameService.name, () => {
         toJSON: () => ({}),
       };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(mockWaitingGame);
@@ -207,6 +227,7 @@ describe(GameService.name, () => {
     it('should create game with correct incrementMs for timed game', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       const createSpy = jest
         .spyOn(gameModel, 'create')
@@ -227,6 +248,7 @@ describe(GameService.name, () => {
     it('should create game with incrementMs 0 for unlimited duration', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       const createSpy = jest
         .spyOn(gameModel, 'create')

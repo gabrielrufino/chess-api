@@ -59,6 +59,17 @@ export class GameService {
       throw new NotFoundException('Player not found');
     }
 
+    const existingWaitingGame = await this.gameModel.findOne({
+      status: GameStatusEnum.WAITING_PLAYER,
+      $or: [{ whitePlayerId: player._id }, { blackPlayerId: player._id }],
+    });
+
+    if (existingWaitingGame) {
+      throw new BadRequestException(
+        'You already have a game waiting for an opponent',
+      );
+    }
+
     const timeControl = parseGameDuration(createGameDto.duration);
 
     const gameWaitingPlayer = await this.gameModel.findOneAndUpdate(
