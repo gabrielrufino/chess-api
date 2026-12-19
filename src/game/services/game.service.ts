@@ -355,7 +355,6 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
-        await game.save();
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for White');
       }
@@ -373,7 +372,6 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
-        await game.save();
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for Black');
       }

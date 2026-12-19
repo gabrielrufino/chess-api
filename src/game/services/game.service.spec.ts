@@ -725,6 +725,8 @@ describe(GameService.name, () => {
         whiteTimeRemainingMs: 30000, // Only 30 seconds left
         blackTimeRemainingMs: 60000,
         incrementMs: 0,
+        whitePlayer: { rating: 1200 },
+        blackPlayer: { rating: 1200 },
         save: mockSave,
       };
       jest.spyOn(gameModel, 'findById').mockReturnValue({
@@ -760,6 +762,8 @@ describe(GameService.name, () => {
         whiteTimeRemainingMs: 60000,
         blackTimeRemainingMs: 30000, // Only 30 seconds left for black
         incrementMs: 0,
+        whitePlayer: { rating: 1200 },
+        blackPlayer: { rating: 1200 },
         save: mockSave,
       };
       jest.spyOn(gameModel, 'findById').mockReturnValue({
