@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -59,6 +60,17 @@ export class GameService {
       throw new NotFoundException('Player not found');
     }
 
+    const existingWaitingGame = await this.gameModel.findOne({
+      status: GameStatusEnum.WAITING_PLAYER,
+      $or: [{ whitePlayerId: player._id }, { blackPlayerId: player._id }],
+    });
+
+    if (existingWaitingGame) {
+      throw new BadRequestException(
+        'You already have a game waiting for an opponent',
+      );
+    }
+
     const timeControl = parseGameDuration(createGameDto.duration);
 
     const gameWaitingPlayer = await this.gameModel.findOneAndUpdate(
@@ -114,7 +126,7 @@ export class GameService {
 
   public async findAll(skip: number = 0, limit: number = 10) {
     const [total, data] = await Promise.all([
-      this.gameModel.estimatedDocumentCount(),
+      this.gameModel.countDocuments({}),
       this.gameModel
         .find()
         .skip(skip)
@@ -193,7 +205,16 @@ export class GameService {
       await this.processGameEnd(game);
     }
 
-    await game.save();
+    try {
+      await game.save();
+    } catch (error) {
+      if (error instanceof Error && error.name === 'VersionError') {
+        throw new ConflictException(
+          'Game state has changed. Please refresh and try again.',
+        );
+      }
+      throw error;
+    }
     this.broadcastGameUpdate(game);
 
     return game;
@@ -271,44 +292,27 @@ export class GameService {
       return false;
     }
 
-    // Winner has King + Bishop vs King + Bishop (same color squares) -> draw
+    // Winner has King + Bishop vs King + Bishop (any color) -> draw
     if (
       winnerPieces.length === 2 &&
       winnerPieces.includes('b') &&
       loserPieces.length === 2 &&
       loserPieces.includes('b')
     ) {
-      const winnerBishopSquare = this.findBishopSquare(board, color);
-      const loserBishopSquare = this.findBishopSquare(board, color === 'w' ? 'b' : 'w');
-      if (winnerBishopSquare && loserBishopSquare) {
-        const sameColor =
-          (winnerBishopSquare[0].charCodeAt(0) + parseInt(winnerBishopSquare[1])) %
-            2 ===
-          (loserBishopSquare[0].charCodeAt(0) + parseInt(loserBishopSquare[1])) %
-            2;
-        if (sameColor) return false;
-      }
+      return false;
+    }
+
+    // Winner has King + Knight vs King + Knight -> draw
+    if (
+      winnerPieces.length === 2 &&
+      winnerPieces.includes('n') &&
+      loserPieces.length === 2 &&
+      loserPieces.includes('n')
+    ) {
+      return false;
     }
 
     return true;
-  }
-
-  private findBishopSquare(
-    board: ReturnType<Chess['board']>,
-    color: 'w' | 'b',
-  ): [string, string] | null {
-    for (let rowIdx = 0; rowIdx < board.length; rowIdx++) {
-      const row = board[rowIdx];
-      for (let colIdx = 0; colIdx < row.length; colIdx++) {
-        const piece = row[colIdx];
-        if (piece && piece.color === color && piece.type === 'b') {
-          const file = String.fromCharCode(97 + colIdx);
-          const rank = String(8 - rowIdx);
-          return [file, rank];
-        }
-      }
-    }
-    return null;
   }
 
   private async handleTimeControl(
@@ -344,7 +348,16 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
-        await game.save();
+        try {
+          await game.save();
+        } catch (error) {
+          if (error instanceof Error && error.name === 'VersionError') {
+            throw new ConflictException(
+              'Game state has changed. Please refresh and try again.',
+            );
+          }
+          throw error;
+        }
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for White');
       }
@@ -362,7 +375,16 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
-        await game.save();
+        try {
+          await game.save();
+        } catch (error) {
+          if (error instanceof Error && error.name === 'VersionError') {
+            throw new ConflictException(
+              'Game state has changed. Please refresh and try again.',
+            );
+          }
+          throw error;
+        }
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for Black');
       }
@@ -842,20 +864,21 @@ export class GameService {
 
   private loadChessGame(game: Pick<Game, 'pgn' | 'fen'>): Chess {
     const chess = new Chess();
+
+    if (!game.pgn && !game.fen) {
+      throw new BadRequestException('No game state found');
+    }
+
     try {
       if (game.pgn) {
         chess.loadPgn(game.pgn);
-      } else if (game.fen) {
-        chess.load(game.fen);
       } else {
-        throw new BadRequestException('No game state found');
+        chess.load(game.fen);
       }
-    } catch (e) {
-      if (e instanceof BadRequestException) {
-        throw e;
-      }
+    } catch {
       throw new BadRequestException('Invalid or corrupted game state');
     }
+
     return chess;
   }
 

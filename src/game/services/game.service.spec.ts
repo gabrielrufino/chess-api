@@ -6,6 +6,7 @@ import { GameStatusEnum } from '../enumerables/game-status.enum';
 import { GameDurationEnum } from '../enumerables/game-duration.enum';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -26,7 +27,7 @@ describe(GameService.name, () => {
       findOne: jest.fn(),
       findById: jest.fn(),
       findOneAndUpdate: jest.fn(),
-      estimatedDocumentCount: jest.fn(),
+      countDocuments: jest.fn(),
       find: jest.fn(),
     } as unknown as Model<GameDocument>;
     playerModel = {
@@ -106,6 +107,24 @@ describe(GameService.name, () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('should throw BadRequestException if player already has a waiting game', async () => {
+      const mockPlayer = { _id: { toString: () => 'player1' } };
+      const mockWaitingGame = { _id: 'existingGame' };
+
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest
+        .spyOn(gameModel, 'findOne')
+        .mockResolvedValue(mockWaitingGame as any);
+
+      await expect(
+        service.create({ duration: 'unlimited' } as any, mockAuthUser),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.create({ duration: 'unlimited' } as any, mockAuthUser),
+      ).rejects.toThrow('You already have a game waiting for an opponent');
+    });
+
     it('should join an existing waiting game when one is available', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       const mockWaitingGame = {
@@ -116,6 +135,7 @@ describe(GameService.name, () => {
       };
 
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(mockWaitingGame);
@@ -137,6 +157,7 @@ describe(GameService.name, () => {
       const mockNewGame = { _id: 'newGame1' };
 
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       jest.spyOn(gameModel, 'create').mockResolvedValue(mockNewGame as any);
 
@@ -155,6 +176,7 @@ describe(GameService.name, () => {
     it('should call findOneAndUpdate with exact arguments', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       const findOneAndUpdateSpy = jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(null);
@@ -191,6 +213,7 @@ describe(GameService.name, () => {
         toJSON: () => ({}),
       };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest
         .spyOn(gameModel, 'findOneAndUpdate')
         .mockResolvedValue(mockWaitingGame);
@@ -207,6 +230,7 @@ describe(GameService.name, () => {
     it('should create game with correct incrementMs for timed game', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       const createSpy = jest
         .spyOn(gameModel, 'create')
@@ -227,6 +251,7 @@ describe(GameService.name, () => {
     it('should create game with incrementMs 0 for unlimited duration', async () => {
       const mockPlayer = { _id: { toString: () => 'player1' } };
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
+      jest.spyOn(gameModel, 'findOne').mockResolvedValue(null);
       jest.spyOn(gameModel, 'findOneAndUpdate').mockResolvedValue(null);
       const createSpy = jest
         .spyOn(gameModel, 'create')
@@ -291,7 +316,7 @@ describe(GameService.name, () => {
       });
 
       const spyCount = jest
-        .spyOn(gameModel, 'estimatedDocumentCount')
+        .spyOn(gameModel, 'countDocuments')
         .mockResolvedValue(2);
       const spyFind = jest
         .spyOn(gameModel, 'find')
@@ -313,7 +338,7 @@ describe(GameService.name, () => {
         lean: jest.fn().mockResolvedValue(mockGames),
       };
       jest.spyOn(gameModel, 'find').mockReturnValue(findObj as any);
-      jest.spyOn(gameModel, 'estimatedDocumentCount').mockResolvedValue(2);
+      jest.spyOn(gameModel, 'countDocuments').mockResolvedValue(2);
 
       const result = await service.findAll();
       expect(findObj.skip).toHaveBeenCalledWith(0);
@@ -330,7 +355,7 @@ describe(GameService.name, () => {
         const firstPopulate = jest
           .fn()
           .mockReturnValue({ populate: secondPopulate });
-        jest.spyOn(gameModel, 'estimatedDocumentCount').mockResolvedValue(0);
+        jest.spyOn(gameModel, 'countDocuments').mockResolvedValue(0);
         jest.spyOn(gameModel, 'find').mockReturnValue({
           skip: jest.fn().mockReturnValue({
             limit: jest.fn().mockReturnValue({ populate: firstPopulate }),
@@ -495,13 +520,21 @@ describe(GameService.name, () => {
       expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
     });
 
-    it('should return true when both sides have K+B on opposite color squares (K+B vs K+B opposite color)', () => {
+    it('should return false when both sides have K+B on opposite color squares (K+B vs K+B)', () => {
       // White: King on a1 (dark), Bishop on c1 (dark) -> dark squares
       // Black: King on a8 (light), Bishop on c8 (light) -> light squares
-      // White to move (times out). Black (color 'b') CAN checkmate (opposite colors).
+      // White to move (times out). Black (color 'b') cannot checkmate (K+B vs K+B is always draw).
       // Valid FEN: white K on a1, B on c1; black K on a8, B on c8
       const chess = mockChess('k1b5/8/8/8/8/8/8/K1B5 w - - 0 1');
-      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(true);
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
+    });
+
+    it('should return false when both sides have K+N vs K+N', () => {
+      // White: King on a1, Knight on c1
+      // Black: King on a8, Knight on c8
+      // White to move (times out). Black (color 'b') cannot checkmate (K+N vs K+N is draw).
+      const chess = mockChess('k1n5/8/8/8/8/8/8/K1N5 w - - 0 1');
+      expect(service['canPossiblyCheckmate'](chess, 'b')).toBe(false);
     });
 
     it('should return true when potential winner has sufficient material (K+Q vs K)', () => {
@@ -640,6 +673,33 @@ describe(GameService.name, () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('should throw ConflictException when optimistic concurrency conflict occurs', async () => {
+      const versionError = new Error('Version conflict');
+      versionError.name = 'VersionError';
+      const mockSave = jest.fn().mockRejectedValue(versionError);
+      const gameMock = {
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        status: GameStatusEnum.IN_PROGRESS,
+        fen: new Chess().fen(),
+        save: mockSave,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await expect(
+        service.makeMove('1', { move: 'e4' }, {
+          sub: 'user1',
+        } as unknown as AuthUser),
+      ).rejects.toThrow(ConflictException);
+    });
+
     it('should execute move successfully and update game state', async () => {
       const mockSave = jest.fn();
       const gameMock = {
@@ -703,6 +763,8 @@ describe(GameService.name, () => {
         whiteTimeRemainingMs: 30000, // Only 30 seconds left
         blackTimeRemainingMs: 60000,
         incrementMs: 0,
+        whitePlayer: { rating: 1200 },
+        blackPlayer: { rating: 1200 },
         save: mockSave,
       };
       jest.spyOn(gameModel, 'findById').mockReturnValue({
@@ -738,6 +800,8 @@ describe(GameService.name, () => {
         whiteTimeRemainingMs: 60000,
         blackTimeRemainingMs: 30000, // Only 30 seconds left for black
         incrementMs: 0,
+        whitePlayer: { rating: 1200 },
+        blackPlayer: { rating: 1200 },
         save: mockSave,
       };
       jest.spyOn(gameModel, 'findById').mockReturnValue({
@@ -755,6 +819,49 @@ describe(GameService.name, () => {
         } as unknown as AuthUser),
       ).rejects.toThrow(BadRequestException);
       expect(gameMock.status).toBe(GameStatusEnum.TIMEOUT);
+      expect(mockSave).toHaveBeenCalled();
+    });
+
+    it('should persist terminal status on timeout even when players are unavailable for rating', async () => {
+      const mockSave = jest.fn();
+      const gameMock = {
+        _id: { toString: () => 'game-timeout-no-players' },
+        toJSON: () => ({}),
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        status: GameStatusEnum.IN_PROGRESS,
+        fen: new Chess().fen(),
+        lastMoveAt: new Date(Date.now() - 70000),
+        whiteTimeRemainingMs: 30000,
+        blackTimeRemainingMs: 60000,
+        incrementMs: 0,
+        // Players are NOT populated (e.g., soft-deleted)
+        whitePlayer: undefined,
+        blackPlayer: undefined,
+        whiteRatingChange: undefined,
+        blackRatingChange: undefined,
+        winnerId: null as any,
+        save: mockSave,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await expect(
+        service.makeMove('1', { move: 'e4' }, {
+          sub: 'user1',
+        } as unknown as AuthUser),
+      ).rejects.toThrow(BadRequestException);
+
+      // Terminal status must be set
+      expect(gameMock.status).toBe(GameStatusEnum.TIMEOUT);
+      expect((gameMock as Record<string, unknown>).winnerId).toBeDefined();
+      // game.save() must be called to persist the terminal state
       expect(mockSave).toHaveBeenCalled();
     });
 

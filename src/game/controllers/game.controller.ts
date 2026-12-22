@@ -190,6 +190,11 @@ export class GameController {
     const userId = request.user.sub;
     const whiteUserId = game.whitePlayer?.userId?.toString();
     const blackUserId = game.blackPlayer?.userId?.toString();
+
+    if (!whiteUserId && !blackUserId) {
+      throw new NotFoundException('Player information not available');
+    }
+
     if (whiteUserId !== userId && blackUserId !== userId) {
       throw new UnauthorizedException('You are not a player in this game');
     }
