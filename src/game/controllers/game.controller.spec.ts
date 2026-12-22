@@ -5,7 +5,9 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { GameController } from './game.controller';
 import { GameService } from '../services/game.service';
 import { AuthGuard } from '../../auth/guards/auth.guard';
+import { SseAuthGuard } from '../../auth/guards/sse-auth.guard';
 import { GameDurationEnum } from '../enumerables/game-duration.enum';
+import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 
 describe(GameController.name, () => {
   let controller: GameController;
@@ -35,6 +37,7 @@ describe(GameController.name, () => {
             getDurations: jest.fn(),
             claimTimeout: jest.fn(),
             resign: jest.fn(),
+            getGameUpdates$: jest.fn(),
           },
         },
         {
@@ -44,6 +47,10 @@ describe(GameController.name, () => {
       ],
     })
       .overrideGuard(AuthGuard)
+      .useValue({
+        canActivate: () => true,
+      })
+      .overrideGuard(SseAuthGuard)
       .useValue({
         canActivate: () => true,
       })
@@ -205,6 +212,72 @@ describe(GameController.name, () => {
       // eslint-disable-next-line @typescript-eslint/unbound-method
       expect(service.resign).toHaveBeenCalledWith('game1', request.user);
       expect(result).toEqual(expect.objectContaining({ _id: 'game1' }));
+    });
+  });
+
+  describe(GameController.prototype.getGameSse.name, () => {
+    it('should throw NotFoundException when game does not exist', async () => {
+      const request = { user: { sub: 'user-id' } };
+      jest.spyOn(service, 'findOne').mockResolvedValue(null);
+
+      await expect(
+        controller.getGameSse(request as any, 'game1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('should throw NotFoundException when neither player is populated', async () => {
+      const request = { user: { sub: 'user-id' } };
+      jest.spyOn(service, 'findOne').mockResolvedValue({
+        _id: 'game1',
+      } as any);
+
+      await expect(
+        controller.getGameSse(request as any, 'game1'),
+      ).rejects.toThrow('Player information not available');
+    });
+
+    it('should throw UnauthorizedException when user is not a player', async () => {
+      const request = { user: { sub: 'outsider' } };
+      jest.spyOn(service, 'findOne').mockResolvedValue({
+        _id: 'game1',
+        whitePlayer: { userId: { toString: () => 'player-white' } },
+        blackPlayer: { userId: { toString: () => 'player-black' } },
+      } as any);
+
+      await expect(
+        controller.getGameSse(request as any, 'game1'),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('should allow subscription when only whitePlayer is populated (waiting game)', async () => {
+      const request = { user: { sub: 'user-id' } };
+      const mockObservable = {} as any;
+      jest.spyOn(service, 'findOne').mockResolvedValue({
+        _id: 'game1',
+        whitePlayer: { userId: { toString: () => 'user-id' } },
+      } as any);
+      jest.spyOn(service, 'getGameUpdates$').mockReturnValue(mockObservable);
+
+      const result = await controller.getGameSse(request as any, 'game1');
+
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(service.getGameUpdates$).toHaveBeenCalledWith('game1');
+      expect(result).toBe(mockObservable);
+    });
+
+    it('should allow subscription when both players are populated', async () => {
+      const request = { user: { sub: 'user-id' } };
+      const mockObservable = {} as any;
+      jest.spyOn(service, 'findOne').mockResolvedValue({
+        _id: 'game1',
+        whitePlayer: { userId: { toString: () => 'user-id' } },
+        blackPlayer: { userId: { toString: () => 'opponent' } },
+      } as any);
+      jest.spyOn(service, 'getGameUpdates$').mockReturnValue(mockObservable);
+
+      const result = await controller.getGameSse(request as any, 'game1');
+
+      expect(result).toBe(mockObservable);
     });
   });
 });

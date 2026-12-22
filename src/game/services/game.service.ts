@@ -348,6 +348,16 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
+        try {
+          await game.save();
+        } catch (error) {
+          if (error instanceof Error && error.name === 'VersionError') {
+            throw new ConflictException(
+              'Game state has changed. Please refresh and try again.',
+            );
+          }
+          throw error;
+        }
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for White');
       }
@@ -365,6 +375,16 @@ export class GameService {
           game.winnerId = null;
         }
         await this.processGameEnd(game);
+        try {
+          await game.save();
+        } catch (error) {
+          if (error instanceof Error && error.name === 'VersionError') {
+            throw new ConflictException(
+              'Game state has changed. Please refresh and try again.',
+            );
+          }
+          throw error;
+        }
         this.broadcastGameUpdate(game);
         throw new BadRequestException('Time is up for Black');
       }

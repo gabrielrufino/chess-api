@@ -112,7 +112,9 @@ describe(GameService.name, () => {
       const mockWaitingGame = { _id: 'existingGame' };
 
       jest.spyOn(playerModel, 'findOne').mockResolvedValue(mockPlayer as any);
-      jest.spyOn(gameModel, 'findOne').mockResolvedValue(mockWaitingGame as any);
+      jest
+        .spyOn(gameModel, 'findOne')
+        .mockResolvedValue(mockWaitingGame as any);
 
       await expect(
         service.create({ duration: 'unlimited' } as any, mockAuthUser),
@@ -817,6 +819,49 @@ describe(GameService.name, () => {
         } as unknown as AuthUser),
       ).rejects.toThrow(BadRequestException);
       expect(gameMock.status).toBe(GameStatusEnum.TIMEOUT);
+      expect(mockSave).toHaveBeenCalled();
+    });
+
+    it('should persist terminal status on timeout even when players are unavailable for rating', async () => {
+      const mockSave = jest.fn();
+      const gameMock = {
+        _id: { toString: () => 'game-timeout-no-players' },
+        toJSON: () => ({}),
+        whitePlayerId: { toString: () => 'player1' },
+        blackPlayerId: { toString: () => 'player2' },
+        status: GameStatusEnum.IN_PROGRESS,
+        fen: new Chess().fen(),
+        lastMoveAt: new Date(Date.now() - 70000),
+        whiteTimeRemainingMs: 30000,
+        blackTimeRemainingMs: 60000,
+        incrementMs: 0,
+        // Players are NOT populated (e.g., soft-deleted)
+        whitePlayer: undefined,
+        blackPlayer: undefined,
+        whiteRatingChange: undefined,
+        blackRatingChange: undefined,
+        winnerId: null as any,
+        save: mockSave,
+      };
+      jest.spyOn(gameModel, 'findById').mockReturnValue({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(gameMock),
+        }),
+      } as any);
+      jest.spyOn(playerModel, 'findOne').mockResolvedValue({
+        _id: { toString: () => 'player1' },
+      } as any);
+
+      await expect(
+        service.makeMove('1', { move: 'e4' }, {
+          sub: 'user1',
+        } as unknown as AuthUser),
+      ).rejects.toThrow(BadRequestException);
+
+      // Terminal status must be set
+      expect(gameMock.status).toBe(GameStatusEnum.TIMEOUT);
+      expect((gameMock as Record<string, unknown>).winnerId).toBeDefined();
+      // game.save() must be called to persist the terminal state
       expect(mockSave).toHaveBeenCalled();
     });
 
